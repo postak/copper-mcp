@@ -111,6 +111,19 @@ export function createGoogleOAuthProvider({
   // cannot be forged or invented by a caller.
   function decodeClientId(clientId) {
     if (typeof clientId !== "string" || clientId.length > MAX_CLIENT_ID_LENGTH) return undefined;
+    // A Claude connector configured by hand (for example a Team connector) can send the
+    // Google OAuth client ID as its client_id. Accept it as a public client limited to
+    // Claude's own callbacks, so the code can only ever reach Claude.
+    if (clientId === googleClientId) {
+      return {
+        client_id: clientId,
+        redirect_uris: [...TRUSTED_REDIRECT_URIS],
+        client_name: "Claude",
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      };
+    }
     let payload;
     try {
       payload = verifyJwt(clientId, clientKey);

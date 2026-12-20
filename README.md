@@ -100,6 +100,7 @@ For safety, `--no-auth` mode:
 
 How sign-in is protected:
 - Dynamic client registration accepts only the redirect URIs above. The `client_id` is a signed copy of the registration, so it survives restarts and cannot be invented.
+- A Claude connector configured by hand (for example a Team connector whose Advanced settings hold the Google OAuth Client ID) is also accepted: a `client_id` equal to `COPPER_GOOGLE_CLIENT_ID` is treated as a public client limited to Claude's callbacks.
 - For redirect URIs other than Claude's callbacks, the server shows a consent page that names the client and the host that receives the code.
 - Each sign-in is bound to the browser that started it with a cookie.
 - Google is asked for offline access (`prompt=consent`), and the Google refresh token is stored encrypted in the server's refresh token. On every refresh the server checks the user with Google, so a suspended account or a revoked app stops working at the next refresh.
