@@ -93,10 +93,12 @@ For safety, `--no-auth` mode:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `COPPER_ALLOWED_DOMAIN` | (none) | Google Workspace domain (for example `example.com`). Accounts outside it are refused. |
+| `COPPER_ALLOWED_DOMAIN` | (none) | Google Workspace domains, comma-separated (for example `example.com` or `example.com,example.org`). Accounts outside them are refused. |
 | `COPPER_ALLOWED_REDIRECT_URIS` | (none) | Comma-separated exact redirect URIs that clients may register, in addition to Claude's callbacks (`https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`) and `http` loopback addresses. |
 | `COPPER_MAX_SESSION_DAYS` | `30` | Absolute session lifetime. After it, refresh stops working and the user must sign in again. |
 | `COPPER_MAX_SSE_SESSIONS` | `100` | Maximum number of open SSE sessions (each user can have at most 5). |
+
+In `gcloud run deploy --set-env-vars` the comma separates variables. To pass several domains, change the separator with `^;^`, as the deploy command below does: `--set-env-vars="^;^NODE_ENV=production;COPPER_ALLOWED_DOMAIN=example.com,example.org"`.
 
 How sign-in is protected:
 - Dynamic client registration accepts only the redirect URIs above. The `client_id` is a signed copy of the registration, so it survives restarts and cannot be invented.
@@ -153,7 +155,7 @@ REGION=europe-west8
 PROJECT_NUMBER=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectNumber)")
 SERVER_URL=https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app
 PROJECT_ID=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectId)")
-ALLOWED_DOMAIN=your-workspace-domain.com   # Google Workspace domain allowed to sign in
+ALLOWED_DOMAIN=your-workspace-domain.com   # Google Workspace domains allowed to sign in, comma-separated
 
 gcloud run deploy ${SERVICE} \
   --source . \
@@ -162,7 +164,7 @@ gcloud run deploy ${SERVICE} \
   --platform=managed \
   --no-allow-unauthenticated \
   --port=8080 \
-  --set-env-vars=NODE_ENV=production,SERVER_URL=${SERVER_URL},COPPER_ALLOWED_DOMAIN=${ALLOWED_DOMAIN} \
+  --set-env-vars="^;^NODE_ENV=production;SERVER_URL=${SERVER_URL};COPPER_ALLOWED_DOMAIN=${ALLOWED_DOMAIN}" \
   --set-secrets=COPPER_API_KEY=COPPER_API_KEY:latest,COPPER_USER_EMAIL=COPPER_USER_EMAIL:latest,COPPER_GOOGLE_CLIENT_ID=COPPER_GOOGLE_CLIENT_ID:latest,COPPER_GOOGLE_CLIENT_SECRET=COPPER_GOOGLE_CLIENT_SECRET:latest,COPPER_JWT_SECRET=COPPER_JWT_SECRET:latest
 ```
 

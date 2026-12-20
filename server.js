@@ -91,7 +91,7 @@ async function main() {
         jwtSecret,
         extraRedirectUris: (process.env.COPPER_ALLOWED_REDIRECT_URIS ?? "")
           .split(",").map((uri) => uri.trim()).filter(Boolean),
-        allowedDomain: process.env.COPPER_ALLOWED_DOMAIN || undefined,
+        allowedDomains: (process.env.COPPER_ALLOWED_DOMAIN ?? "").split(","),
         maxSessionDays: parseInt(process.env.COPPER_MAX_SESSION_DAYS || "30", 10),
       });
 

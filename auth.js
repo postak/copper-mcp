@@ -54,7 +54,7 @@ function sendText(res, status, message) {
  * @param {string} options.googleClientSecret
  * @param {string} options.jwtSecret
  * @param {string[]} [options.extraRedirectUris] Exact redirect URIs allowed besides Claude's callbacks and loopback.
- * @param {string} [options.allowedDomain] Google Workspace domain (hd claim) users must belong to.
+ * @param {string[]} [options.allowedDomains] Google Workspace domains (hd claim) users must belong to. Empty: no check.
  * @param {number} [options.maxSessionDays] Absolute session lifetime; refresh stops working after it.
  */
 export function createGoogleOAuthProvider({
@@ -63,13 +63,14 @@ export function createGoogleOAuthProvider({
   googleClientSecret,
   jwtSecret,
   extraRedirectUris = [],
-  allowedDomain,
+  allowedDomains = [],
   maxSessionDays = 30,
 }) {
   const callbackUrl = new URL("/google/callback", serverUrl).href;
   const secureCookie = new URL(serverUrl).protocol === "https:";
   const maxSessionSeconds = maxSessionDays * 24 * 3600;
   const allowedRedirectUris = new Set([...TRUSTED_REDIRECT_URIS, ...extraRedirectUris]);
+  const domains = new Set(allowedDomains.map((d) => d.trim().toLowerCase()).filter(Boolean));
 
   const clientKey = deriveKey(jwtSecret, "client-id");
   const clientSecretKey = deriveKey(jwtSecret, "client-secret");
@@ -199,7 +200,9 @@ export function createGoogleOAuthProvider({
     // prompt=consent makes Google return it every time and shows the user what is being granted.
     url.searchParams.set("access_type", "offline");
     url.searchParams.set("prompt", "consent");
-    if (allowedDomain) url.searchParams.set("hd", allowedDomain);
+    // hd is only a hint for Google's account chooser; the hd claim is checked in the callback.
+    // With several domains, "*" limits the chooser to Workspace accounts.
+    if (domains.size > 0) url.searchParams.set("hd", domains.size === 1 ? [...domains][0] : "*");
     res.redirect(url.toString());
   }
 
@@ -463,7 +466,7 @@ export function createGoogleOAuthProvider({
           sendText(res, 403, "Your Google account has no verified email address.");
           return;
         }
-        if (allowedDomain && hd !== allowedDomain) {
+        if (domains.size > 0 && !domains.has(String(hd ?? "").toLowerCase())) {
           sendText(res, 403, "This Google account is not allowed to use this server.");
           return;
         }
