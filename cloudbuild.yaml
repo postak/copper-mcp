@@ -4,6 +4,8 @@ substitutions:
   _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run/${_SERVICE}
   # Public URL of the Cloud Run service — used as OAuth issuer and callback base
   _SERVER_URL: https://copper-mcp-placeholder.a.run.app
+  # Google Workspace domain allowed to sign in (accounts outside it are refused)
+  _ALLOWED_DOMAIN: your-workspace-domain.com
 
 steps:
   - name: gcr.io/cloud-builders/docker
@@ -32,7 +34,7 @@ steps:
       - --platform=managed
       - --no-allow-unauthenticated
       - --port=8080
-      - --set-env-vars=NODE_ENV=production,SERVER_URL=${_SERVER_URL}
+      - --set-env-vars=NODE_ENV=production,SERVER_URL=${_SERVER_URL},COPPER_ALLOWED_DOMAIN=${_ALLOWED_DOMAIN}
       # Secrets must be created in Secret Manager before first deploy:
       #   gcloud secrets create COPPER_API_KEY --data-file=-
       #   gcloud secrets create COPPER_USER_EMAIL --data-file=-

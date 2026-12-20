@@ -153,6 +153,7 @@ REGION=europe-west8
 PROJECT_NUMBER=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectNumber)")
 SERVER_URL=https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app
 PROJECT_ID=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectId)")
+ALLOWED_DOMAIN=your-workspace-domain.com   # Google Workspace domain allowed to sign in
 
 gcloud run deploy ${SERVICE} \
   --source . \
@@ -161,7 +162,7 @@ gcloud run deploy ${SERVICE} \
   --platform=managed \
   --no-allow-unauthenticated \
   --port=8080 \
-  --set-env-vars=NODE_ENV=production,SERVER_URL=${SERVER_URL} \
+  --set-env-vars=NODE_ENV=production,SERVER_URL=${SERVER_URL},COPPER_ALLOWED_DOMAIN=${ALLOWED_DOMAIN} \
   --set-secrets=COPPER_API_KEY=COPPER_API_KEY:latest,COPPER_USER_EMAIL=COPPER_USER_EMAIL:latest,COPPER_GOOGLE_CLIENT_ID=COPPER_GOOGLE_CLIENT_ID:latest,COPPER_GOOGLE_CLIENT_SECRET=COPPER_GOOGLE_CLIENT_SECRET:latest,COPPER_JWT_SECRET=COPPER_JWT_SECRET:latest
 ```
 
