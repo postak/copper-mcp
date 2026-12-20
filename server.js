@@ -2,11 +2,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { rateLimit } from "express-rate-limit";
 import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
-import { randomUUID } from "node:crypto";
 import { initCopperClient } from "./copper.js";
 import { createGoogleOAuthProvider } from "./auth.js";
 import { createServer } from "./tools.js";
@@ -354,41 +352,20 @@ async function main() {
     });
 
     // =============================================================================
-    // STREAMABLE HTTP TRANSPORT (PROTOCOL VERSION 2025-11-25)
+    // STREAMABLE HTTP TRANSPORT (STATELESS MODE FOR CLOUD RUN)
     // =============================================================================
-    app.all("/mcp", bearerAuth, async (req, res) => {
-      console.log(`Received ${req.method} request to /mcp`);
+    app.post("/mcp", bearerAuth, async (req, res) => {
+      console.log("Received POST request to /mcp");
       try {
-        const sessionId = req.headers["mcp-session-id"];
-        let transport;
-        if (sessionId && transports[sessionId]) {
-          const existing = transports[sessionId];
-          if (existing instanceof StreamableHTTPServerTransport) {
-            transport = existing;
-          } else {
-            res.status(400).json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: Session exists but uses a different transport protocol" }, id: null });
-            return;
-          }
-        } else if (!sessionId && req.method === "POST" && isInitializeRequest(req.body)) {
-          transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => randomUUID(),
-            onsessioninitialized: (sid) => {
-              console.log(`StreamableHTTP session initialized: ${sid}`);
-              transports[sid] = transport;
-            },
-          });
-          transport.onclose = () => {
-            const sid = transport.sessionId;
-            if (sid && transports[sid]) {
-              delete transports[sid];
-            }
-          };
-          const serverInstance = createServer();
-          await serverInstance.connect(transport);
-        } else {
-          res.status(400).json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null });
-          return;
-        }
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+        });
+        const serverInstance = createServer();
+        res.on("close", () => {
+          transport.close().catch(() => {});
+          serverInstance.close().catch(() => {});
+        });
+        await serverInstance.connect(transport);
         await transport.handleRequest(req, res, req.body);
       } catch (error) {
         console.error("Error handling MCP request:", error);
@@ -396,6 +373,22 @@ async function main() {
           res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
         }
       }
+    });
+
+    app.get("/mcp", bearerAuth, (_req, res) => {
+      res.status(405).set("Allow", "POST").json({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: "Method not allowed." },
+        id: null,
+      });
+    });
+
+    app.delete("/mcp", bearerAuth, (_req, res) => {
+      res.status(405).set("Allow", "POST").json({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: "Method not allowed." },
+        id: null,
+      });
     });
 
     // =============================================================================

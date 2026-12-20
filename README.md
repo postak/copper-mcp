@@ -130,10 +130,12 @@ SERVICE=copper-mcp
 REGION=europe-west8
 PROJECT_NUMBER=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectNumber)")
 SERVER_URL=https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app
+PROJECT_ID=$(gcloud projects describe $(gcloud config get-value project) --format="value(projectId)")
 
 gcloud run deploy ${SERVICE} \
   --source . \
   --region=${REGION} \
+  --project=${PROJECT_ID} \
   --platform=managed \
   --no-allow-unauthenticated \
   --port=8080 \

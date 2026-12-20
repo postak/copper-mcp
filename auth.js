@@ -30,6 +30,9 @@ export function createGoogleOAuthProvider({ serverUrl, googleClientId, googleCli
                 "https://claude.ai/api/mcp/auth_callback",
                 "https://claude.com/api/mcp/auth_callback"
               ],
+              token_endpoint_auth_method: "none",
+              grant_types: ["authorization_code", "refresh_token"],
+              response_types: ["code"],
               client_name: "Claude",
             };
             registeredClients.set(clientId, client);
