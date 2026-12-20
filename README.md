@@ -84,6 +84,27 @@ If you want to run the server in SSE mode without setting up OAuth, you can pass
 node server.js --sse --no-auth
 ```
 
+For safety, `--no-auth` mode:
+- listens on `127.0.0.1` only, so other hosts on the network cannot reach it;
+- refuses requests whose `Host` header is not localhost (DNS-rebinding protection);
+- refuses to start when `NODE_ENV=production` or on Cloud Run (`K_SERVICE` set).
+
+### Optional OAuth settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `COPPER_ALLOWED_DOMAIN` | (none) | Google Workspace domain (for example `example.com`). Accounts outside it are refused. |
+| `COPPER_ALLOWED_REDIRECT_URIS` | (none) | Comma-separated exact redirect URIs that clients may register, in addition to Claude's callbacks (`https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`) and `http` loopback addresses. |
+| `COPPER_MAX_SESSION_DAYS` | `30` | Absolute session lifetime. After it, refresh stops working and the user must sign in again. |
+| `COPPER_MAX_SSE_SESSIONS` | `100` | Maximum number of open SSE sessions (each user can have at most 5). |
+
+How sign-in is protected:
+- Dynamic client registration accepts only the redirect URIs above. The `client_id` is a signed copy of the registration, so it survives restarts and cannot be invented.
+- For redirect URIs other than Claude's callbacks, the server shows a consent page that names the client and the host that receives the code.
+- Each sign-in is bound to the browser that started it with a cookie.
+- Google is asked for offline access (`prompt=consent`), and the Google refresh token is stored encrypted in the server's refresh token. On every refresh the server checks the user with Google, so a suspended account or a revoked app stops working at the next refresh.
+- Refresh tokens are single-use, and `/revoke` revokes the token and the related Google grant.
+
 ### 2. Configure in Client
 
 - **Streamable HTTP** (Recommended / modern MCP protocol):
@@ -157,6 +178,8 @@ gcloud run deploy ${SERVICE} \
 ```
 
 On first connection Claude Desktop will open the browser for Google login.
+
+Each new sign-in shows the Google consent screen. After an update that changes the OAuth flow, existing connections must sign in again (reconnect the connector).
 
 
 ## License

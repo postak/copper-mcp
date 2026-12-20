@@ -2,6 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
+import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -30,8 +31,27 @@ async function main() {
     const port = portIndex !== -1 ? parseInt(process.argv[portIndex + 1], 10) : parseInt(process.env.PORT || "3000", 10);
     const noAuth = process.argv.includes("--no-auth");
 
-    const app = createMcpExpressApp({ host: "0.0.0.0" });
+    if (noAuth && (process.env.NODE_ENV === "production" || process.env.K_SERVICE)) {
+      console.error("--no-auth is for local development only and is refused in production (NODE_ENV=production or Cloud Run)");
+      process.exit(1);
+    }
+
+    // Without auth, listen on loopback only. With host 127.0.0.1 the SDK also rejects
+    // requests whose Host header is not localhost (DNS-rebinding protection).
+    const bindHost = noAuth ? "127.0.0.1" : "0.0.0.0";
+    const app = createMcpExpressApp({ host: bindHost });
     app.set("trust proxy", 1); // Trust Cloud Run's load balancer for X-Forwarded-For
+
+    // Default security headers. Pages that need more (the index, the consent page) override the CSP.
+    app.use((_req, res, next) => {
+      res.set({
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+      });
+      next();
+    });
 
     // Rate limiting to prevent abuse
     const apiLimiter = rateLimit({
@@ -43,8 +63,13 @@ async function main() {
     app.use("/sse", apiLimiter);
     app.use("/messages", apiLimiter);
     app.use("/google/callback", apiLimiter);
+    app.use("/oauth/consent", apiLimiter);
 
     const transports = {};
+    const sseOwners = {}; // sessionId → identity of the user who opened the SSE stream
+    const MAX_SSE_SESSIONS = parseInt(process.env.COPPER_MAX_SSE_SESSIONS || "100", 10);
+    const MAX_SSE_SESSIONS_PER_USER = 5;
+    const identityOf = (req) => req.auth?.extra?.email ?? "anonymous";
 
     let bearerAuth = (req, res, next) => next();
     let serverUrl = process.env.SERVER_URL || `http://localhost:${port}`;
@@ -59,7 +84,19 @@ async function main() {
         process.exit(1);
       }
 
-      const oauthProvider = createGoogleOAuthProvider({ serverUrl, googleClientId, googleClientSecret, jwtSecret });
+      const oauthProvider = createGoogleOAuthProvider({
+        serverUrl,
+        googleClientId,
+        googleClientSecret,
+        jwtSecret,
+        extraRedirectUris: (process.env.COPPER_ALLOWED_REDIRECT_URIS ?? "")
+          .split(",").map((uri) => uri.trim()).filter(Boolean),
+        allowedDomain: process.env.COPPER_ALLOWED_DOMAIN || undefined,
+        maxSessionDays: parseInt(process.env.COPPER_MAX_SESSION_DAYS || "30", 10),
+      });
+
+      app.post("/oauth/consent", express.urlencoded({ extended: false, limit: "4kb" }),
+        (req, res) => oauthProvider.handleConsent(req, res));
 
       // OAuth endpoints: /.well-known/oauth-authorization-server, /.well-known/oauth-protected-resource,
       //                  /authorize, /token, /register
@@ -77,6 +114,9 @@ async function main() {
 
     app.get("/", (req, res) => {
       res.setHeader("Content-Type", "text/html");
+      res.setHeader("Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+        "font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
       res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -396,13 +436,22 @@ async function main() {
     // =============================================================================
     app.get("/sse", bearerAuth, async (req, res) => {
       console.log("Received GET request to /sse");
+      const owner = identityOf(req);
+      const openSessions = Object.values(sseOwners);
+      if (openSessions.length >= MAX_SSE_SESSIONS
+        || openSessions.filter((o) => o === owner).length >= MAX_SSE_SESSIONS_PER_USER) {
+        res.status(429).type("text/plain").send("Too many open SSE sessions");
+        return;
+      }
       try {
         const transport = new SSEServerTransport("/messages", res);
         const sessionId = transport.sessionId;
         transports[sessionId] = transport;
+        sseOwners[sessionId] = owner;
         res.on("close", () => {
           console.log(`SSE connection closed for session ${sessionId}`);
           delete transports[sessionId];
+          delete sseOwners[sessionId];
         });
         const serverInstance = createServer();
         await serverInstance.connect(transport);
@@ -417,11 +466,12 @@ async function main() {
       console.log("Received POST request to /messages");
       const sessionId = req.query.sessionId;
       if (!sessionId) {
-        res.status(400).send("Missing sessionId parameter");
+        res.status(400).type("text/plain").send("Missing sessionId parameter");
         return;
       }
       const existing = transports[sessionId];
-      if (!(existing instanceof SSEServerTransport)) {
+      // A session can only be used by the user who opened it.
+      if (!(existing instanceof SSEServerTransport) || sseOwners[sessionId] !== identityOf(req)) {
         res.status(400).json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No SSE session found for sessionId" }, id: null });
         return;
       }
@@ -435,12 +485,12 @@ async function main() {
 
     app.use((_req, res) => res.redirect("/"));
 
-    app.listen(port, (error) => {
+    app.listen(port, bindHost, (error) => {
       if (error) {
         console.error("Failed to start server:", error);
         process.exit(1);
       }
-      console.log(`Copper MCP Server listening on port ${port}`);
+      console.log(`Copper MCP Server listening on ${bindHost}:${port}`);
       if (!noAuth) {
         console.log(`OAuth discovery: ${serverUrl}/.well-known/oauth-authorization-server`);
       }
